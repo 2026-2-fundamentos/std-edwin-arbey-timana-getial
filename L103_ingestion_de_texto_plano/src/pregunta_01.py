@@ -1,29 +1,28 @@
+import pandas as pd
+import re
+
 def pregunta_01():
-    """
-    El archivo `data/clusters_report.txt` es un reporte de clústeres de
-    palabras clave pensado para ser leído por una persona, no por un programa:
-    los encabezados ocupan varias líneas, las columnas están alineadas con
-    espacios y la lista de palabras clave de un clúster continúa en las líneas
-    siguientes.
+    with open("data/clusters_report.txt", encoding="utf-8") as archivo:
+        lineas = archivo.readlines()
 
-    Su tarea es convertir ese reporte en un DataFrame de Pandas con una fila
-    por clúster y las columnas:
+    datos = []
 
-    - `cluster`: número del clúster, como entero.
-    - `cantidad_de_palabras_clave`: como entero.
-    - `porcentaje_de_palabras_clave`: como número decimal; por ejemplo, el
-      texto `15,9 %` debe quedar como `15.9`.
-    - `principales_palabras_clave`: todas las palabras clave del clúster en un
-      solo texto, separadas por una coma y un único espacio.
+    for linea in lineas:
+        partes = re.match(r"^\s*(\d+)\s+(\d+)\s+([\d,]+)\s*%\s*(.*)$", linea)
 
-    Retorne el DataFrame.
+        if partes:
+            datos.append({
+                "cluster": int(partes.group(1)),
+                "cantidad_de_palabras_clave": int(partes.group(2)),
+                "porcentaje_de_palabras_clave": float(partes.group(3).replace(",", ".")),
+                "principales_palabras_clave": partes.group(4).strip()
+            })
+        elif datos and linea.strip():
+            datos[-1]["principales_palabras_clave"] += " " + linea.strip()
 
-    Ejemplo del formato de la respuesta (se omite la última columna):
+    for fila in datos:
+        fila["principales_palabras_clave"] = re.sub(
+            r"\s+", " ", fila["principales_palabras_clave"]
+        ).rstrip(" .")
 
-           cluster  cantidad_de_palabras_clave  porcentaje_de_palabras_clave
-        0        1                         105                          15.9
-        1        2                         102                          15.4
-        ...
-    """
-
-    raise NotImplementedError
+    return pd.DataFrame(datos)
