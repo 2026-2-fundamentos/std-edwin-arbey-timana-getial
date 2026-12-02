@@ -1,64 +1,108 @@
+
 import pandas as pd
+import os
 
 
-def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """
-    Una entidad pública recibe peticiones, quejas, reclamos y sugerencias
-    (PQRS) por dos canales, la página web y las cartas, y la ley le da 15 días
-    hábiles para responder cada una. Su tarea es medir si la entidad cumple
-    ese plazo.
+def pregunta_01():
+    # Leer los archivos
+    web = pd.read_csv("data/historical_requests_web.csv.gz")
+    letter = pd.read_csv("data/historical_requests_letter.csv.gz")
 
-    Los archivos `data/historical_requests_web.csv.gz` y
-    `data/historical_requests_letter.csv.gz` tienen una fila por solicitud
-    recibida entre 2016 y 2021 por cada canal, con su identificador
-    (`record_id`), la fecha de entrada (`in_date`), el día de la semana de
-    entrada (`day_name`) y la fecha de respuesta (`out_date`). Si `out_date`
-    está vacía, la solicitud todavía no ha sido respondida.
+    # Identificar el canal
+    web["channel"] = "web"
+    letter["channel"] = "letter"
 
-    Tenga en cuenta lo siguiente:
+    # Unir los datos y eliminar filas repetidas por canal
+    df = pd.concat([web, letter], ignore_index=True)
+    df = df.drop_duplicates()
 
-    - Algunas solicitudes aparecen repetidas: elimine las filas idénticas
-      dentro de cada canal, para contar cada solicitud una sola vez. Las
-      filas sin `record_id` son solicitudes válidas.
-    - Llame `letter` al canal de las cartas y `web` al de la página web.
-    - Los días hábiles de respuesta son los días de lunes a viernes
-      posteriores a la fecha de entrada, hasta la fecha de respuesta
-      incluida. Por ejemplo, una solicitud que entra un viernes y se responde
-      el lunes siguiente tardó 1 día hábil. No considere los festivos.
-    - Los días calendario de respuesta son la diferencia entre la fecha de
-      respuesta y la de entrada.
-    - Una solicitud cumple el plazo si fue respondida en 15 días hábiles o
-      menos. Una solicitud pendiente no ha cumplido el plazo.
-    - `on_time_rate` es la proporción de solicitudes que cumplen el plazo,
-      sobre el total de solicitudes, incluidas las pendientes.
-    - Las medianas de días se calculan solamente con las solicitudes
-      respondidas.
+    # Convertir fechas
+    df["in_date"] = pd.to_datetime(df["in_date"], errors="coerce")
+    df["out_date"] = pd.to_datetime(df["out_date"], errors="coerce")
 
-    Genere tres archivos en `submission/`, sin el índice de Pandas y con las
-    columnas en el orden indicado:
+    # Identificar solicitudes respondidas
+    df["answered"] = df["out_date"].notna()
 
-    1. `channel_summary.csv`, con una fila por canal, en orden alfabético:
-       `channel`, `requests`, `answered`, `pending`,
-       `median_business_days` y `on_time_rate`.
+    # Calcular días calendario
+    df["calendar_days"] = (df["out_date"] - df["in_date"]).dt.days
 
-    2. `yearly_summary.csv`, con una fila por año de entrada y canal,
-       ordenada por año y luego por canal: `year`, `channel`, `requests`,
-       `pending` y `on_time_rate`.
+    # Calcular días hábiles posteriores a la entrada, incluyendo la respuesta
+    def dias_habiles(fila):
+        if pd.isna(fila["out_date"]) or pd.isna(fila["in_date"]):
+            return None
 
-    3. `entry_day_summary.csv`, con una fila por día de entrada, de lunes a
-       domingo, con los dos canales juntos: `day_name`, `requests`,
-       `median_calendar_days` y `median_business_days`.
+        inicio = fila["in_date"].date()
+        fin = fila["out_date"].date()
 
-    Observe en el tercer archivo cómo cambia la lectura del tiempo de
-    respuesta según se cuenten días calendario o días hábiles.
+        return len(pd.bdate_range(
+            start=inicio + pd.Timedelta(days=1),
+            end=fin
+        ))
 
-    La función también debe retornar las tres tablas, en el mismo orden.
+    df["business_days"] = df.apply(dias_habiles, axis=1)
 
-    Ejemplo del formato de `channel_summary.csv`:
+    # Determinar si respondió dentro de los 15 días hábiles
+    df["on_time"] = (
+        df["answered"] & (df["business_days"] <= 15)
+    )
 
-        channel,requests,answered,pending,median_business_days,on_time_rate
-        letter,28138,...
-        ...
-    """
+    # Obtener el año de entrada
+    df["year"] = df["in_date"].dt.year
 
-    raise NotImplementedError
+    # 1. Resumen por canal
+    channel_summary = df.groupby("channel").agg(
+        requests=("channel", "size"),
+        answered=("answered", "sum"),
+        pending=("answered", lambda x: (~x).sum()),
+        median_business_days=("business_days", "median"),
+        on_time_rate=("on_time", "mean")
+    ).reset_index()
+
+    channel_summary = channel_summary[[
+        "channel", "requests", "answered", "pending",
+        "median_business_days", "on_time_rate"
+    ]].sort_values("channel")
+
+    # 2. Resumen por año y canal
+    yearly_summary = df.groupby(["year", "channel"]).agg(
+        requests=("channel", "size"),
+        pending=("answered", lambda x: (~x).sum()),
+        on_time_rate=("on_time", "mean")
+    ).reset_index()
+
+    yearly_summary = yearly_summary[[
+        "year", "channel", "requests", "pending", "on_time_rate"
+    ]].sort_values(["year", "channel"])
+
+    # 3. Resumen por día de entrada
+    dias = [
+        "Monday", "Tuesday", "Wednesday", "Thursday",
+        "Friday", "Saturday", "Sunday"
+    ]
+
+    entry_day_summary = df.groupby("day_name").agg(
+        requests=("day_name", "size"),
+        median_calendar_days=("calendar_days", "median"),
+        median_business_days=("business_days", "median")
+    ).reindex(dias).reset_index()
+
+    entry_day_summary = entry_day_summary[[
+        "day_name", "requests",
+        "median_calendar_days", "median_business_days"
+    ]]
+
+    # Guardar los archivos
+    os.makedirs("submission", exist_ok=True)
+
+    channel_summary.to_csv(
+        "submission/channel_summary.csv", index=False
+    )
+    yearly_summary.to_csv(
+        "submission/yearly_summary.csv", index=False
+    )
+    entry_day_summary.to_csv(
+        "submission/entry_day_summary.csv", index=False
+    )
+
+    return channel_summary, yearly_summary, entry_day_summary
+
